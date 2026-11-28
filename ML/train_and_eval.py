@@ -1,43 +1,25 @@
 import os
 import numpy as np
 import pandas as pd
-
 from data_loader import data_loader_postgres
-from models import SmartGridForecaster
-
+from models import LoadForecastingSuite
 
 def detect_columns(df):
-    """Auto-detects the timestamp column and primary load target column."""
-    cols = df.columns.tolist()
-
-    time_candidates = [
-        c for c in cols if any(k in c for k in ("time", "date", "stamp"))
-    ]
-    if not time_candidates:
-        raise KeyError(f"No timestamp column found in {cols}")
-    time_col = time_candidates[0]
-
-    load_candidates = [
-        c for c in cols if any(k in c for k in ("load", "consumption", "demand", "kw", "mw"))
-    ]
-    if not load_candidates:
-        numeric_cols = df.select_dtypes(include=[np.number]).columns.tolist()
-        load_col = numeric_cols[-1]
+    time_col = "timestamp" if "timestamp" in df.columns else "date"
+    if "load_kw" in df.columns:
+        target_col = "load_kw"
     else:
-        total_cols = [c for c in load_candidates if "total" in c]
-        load_col = total_cols[0] if total_cols else load_candidates[0]
-
-    return time_col, load_col
-
+        candidates = [c for c in df.columns if c != "load_share" and any(k in c for k in ("load", "consumption", "demand", "kw", "mw"))]
+        target_col = candidates[0]
+    return time_col, target_col
 
 def engineer_features(df, time_col, target_col):
-    """
-    Builds leakage-free cyclical calendar features, autoregressive load lags,
-    rolling statistics, and thermal degree-day proxies.
-    """
     data = df.copy()
     data[time_col] = pd.to_datetime(data[time_col])
-    data = data.sort_values(time_col).reset_index(drop=True)
+
+    has_meters = "meter_id" in data.columns
+    sort_cols = ["meter_id", time_col] if has_meters else [time_col]
+    data = data.sort_values(sort_cols).reset_index(drop=True)
 
     hour = data[time_col].dt.hour
     dow = data[time_col].dt.dayofweek
@@ -51,13 +33,34 @@ def engineer_features(df, time_col, target_col):
     data["month_cos"] = np.cos(2 * np.pi * month / 12.0)
     data["is_weekend"] = (dow >= 5).astype(int)
 
-    data["load_lag_1"] = data[target_col].shift(1)
-    data["load_lag_24"] = data[target_col].shift(24)
-    data["load_lag_168"] = data[target_col].shift(168)
+    if has_meters:
+        grouped_target = data.groupby("meter_id")[target_col]
+        data["load_lag_1"] = grouped_target.shift(1)
+        data["load_lag_24"] = grouped_target.shift(24)
+        data["load_lag_168"] = grouped_target.shift(168)
 
-    shifted_target = data[target_col].shift(1)
-    data["load_roll_mean_24"] = shifted_target.rolling(window=24).mean()
-    data["load_roll_std_24"] = shifted_target.rolling(window=24).std()
+        data["load_roll_mean_24"] = (
+            grouped_target.rolling(window=24)
+            .mean()
+            .groupby(level=0)
+            .shift(1)
+            .reset_index(level=0, drop=True)
+        )
+        data["load_roll_std_24"] = (
+            grouped_target.rolling(window=24)
+            .std()
+            .groupby(level=0)
+            .shift(1)
+            .reset_index(level=0, drop=True)
+        )
+    else:
+        data["load_lag_1"] = data[target_col].shift(1)
+        data["load_lag_24"] = data[target_col].shift(24)
+        data["load_lag_168"] = data[target_col].shift(168)
+
+        shifted = data[target_col].shift(1)
+        data["load_roll_mean_24"] = shifted.rolling(window=24).mean()
+        data["load_roll_std_24"] = shifted.rolling(window=24).std()
 
     temp_cols = [c for c in data.columns if "temp" in c]
     if temp_cols:
@@ -65,61 +68,46 @@ def engineer_features(df, time_col, target_col):
         data["heating_degree_hours"] = np.maximum(0.0, 18.0 - data[t_col])
         data["cooling_degree_hours"] = np.maximum(0.0, data[t_col] - 22.0)
 
-    data = data.dropna().reset_index(drop=True)
+    cat_cols = data.select_dtypes(include=["object", "category"]).columns.tolist()
+    cat_cols = [c for c in cat_cols if c not in {time_col, "date", "meter_id"}]
+    if cat_cols:
+        data = pd.get_dummies(data, columns=cat_cols, drop_first=True, dtype=int) 
 
-    exclude_cols = {time_col, target_col}
-    other_load_cols = [
-        c
-        for c in data.columns
-        if c not in exclude_cols
+    data = data.dropna().reset_index(drop=True)
+    data = data.sort_values(time_col).reset_index(drop=True)
+
+    exclude_cols = {time_col, "date", "meter_id", target_col}
+    other_load_cols = [c for c in data.columns if c not in exclude_cols
+        and c != "load_share"
         and not c.startswith("load_")
         and any(k in c for k in ("load", "consumption", "demand", "kw", "mw"))
     ]
     exclude_cols.update(other_load_cols)
+    feature_cols = [c for c in data.select_dtypes(include=[np.number]).columns if c not in exclude_cols]
 
-    feature_cols = [
-        c
-        for c in data.select_dtypes(include=[np.number]).columns
-        if c not in exclude_cols
-    ]
-
-    X = data[feature_cols]
-    y = data[target_col]
-    return X, y
+    return data[feature_cols], data[target_col], data[time_col]
 
 
-def main():
-
+if __name__ == "__main__":
     df = data_loader_postgres()
-    df.columns = [c.strip().lower().replace(" ", "_") for c in df.columns]
-
     time_col, target_col = detect_columns(df)
-    print(f"[INFO] Detected timestamp column: '{time_col}' | Target: '{target_col}'")
-
-    X, y = engineer_features(df, time_col=time_col, target_col=target_col)
-    print(f"[INFO] Engineered {X.shape[1]} features across {X.shape[0]} rows:")
-    print(f"       {X.columns.tolist()}\n")
+    X, y, timestamps = engineer_features(
+        df, time_col=time_col, target_col=target_col
+    )
 
     split_idx = int(len(X) * 0.8)
     X_train, X_test = X.iloc[:split_idx], X.iloc[split_idx:]
     y_train, y_test = y.iloc[:split_idx], y.iloc[split_idx:]
 
-    forecaster = SmartGridForecaster(random_state=42)
-    print("=== MODEL ACCURACY & LATENCY BENCHMARK ===")
-    results_df = forecaster.train_and_evaluate_all(X_train, y_train, X_test, y_test)
+    suite = LoadForecastingSuite(seed=42)
+    print("\nModel Accuracy and Latency Test")
+    results_df = suite.run_benchmarks(X_train, y_train, X_test, y_test)
     print(results_df.to_string(index=False))
 
-    print("\n=== MULTI-METER SCALABILITY BENCHMARK (HistGradientBoosting) ===")
-    scale_df = forecaster.benchmark_scalability(
-    X, y, model_name="Hist_Gradient_Boosting"
-    )
+    print("\nComp. Scalability Test")
+    scale_df = suite.run_scaling_curve(X, y)
     print(scale_df.to_string(index=False))
 
     os.makedirs("ML/outputs", exist_ok=True)
     results_df.to_csv("ML/outputs/model_comparison.csv", index=False)
     scale_df.to_csv("ML/outputs/scalability_benchmark.csv", index=False)
-    print("\n[DONE] Saved benchmark CSVs to ML/outputs/")
-
-
-if __name__ == "__main__":
-    main()
