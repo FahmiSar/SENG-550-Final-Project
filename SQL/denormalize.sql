@@ -1,8 +1,7 @@
 -- =====================================================================
 -- SENG 550 Final Project: Smart Grid Electricity Consumption Forecasting
--- Denormalised load table: fact_load + dim_date + dim_meter in one table
+-- Denormalised load table: fact_load + dim_meter + dim_date + dim_time
 -- =====================================================================
-
 
 DROP MATERIALIZED VIEW IF EXISTS mv_load_denorm;
 DROP VIEW IF EXISTS v_load_denorm;
@@ -18,18 +17,19 @@ SELECT
     m.load_share,
     f.timestamp,
     f.date,
-    f.hour,
+    t.hour,
     f.load_kw,
     d.weekday,
     d.is_weekend,
     d.month,
     d.season,
-    d.temperature,
+    t.temperature,
     d.is_rain_day,
     d.holiday_type
 FROM fact_load f
-JOIN dim_meter m ON m.meter_id = f.meter_id
-JOIN dim_date  d ON d.date     = f.date;
+JOIN dim_meter m ON m.meter_id  = f.meter_id
+JOIN dim_date  d ON d.date      = f.date
+JOIN dim_time  t ON t.timestamp = f.timestamp;
 
 
 -- ---------------------------------------------------------------------
