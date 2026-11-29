@@ -1,13 +1,40 @@
 MODEL COMPARISON SUMMARY
 ========================================
-Best MAE: Random_Forest (0.0004)
-Fastest Training: Naive_Persistence_24h (0.0004 sec)
-Fastest Inference: Naive_Persistence_24h (13616879041.40 rows/sec)
-Lowest Memory: Naive_Persistence_24h (0.00 MB)
+Best MAE: Hist_Gradient_Boosting (43.2370)
+Best RMSE: Hist_Gradient_Boosting (73.1779)
+Best R2: Hist_Gradient_Boosting (0.9924)
+Fastest Training: Persistence_24h (0.0000 sec)
+Fastest Inference: Persistence_24h (0.0001 sec)
+Lowest Memory: Persistence_24h (0.00 MB)
 
 SCALABILITY SUMMARY
 ========================================
-Largest Dataset: 4,384,632 rows
-Final Training Time: 9.8242 sec
-Final Peak Memory: 1282.15 MB
-Final Training Throughput: 357047.50 rows/sec
+
+ElasticNet
+Largest Dataset: 4,368,000 rows
+Training Time: 8.4811 sec
+Peak Memory: 2106.24 MB
+Training Throughput: 515,027.53 rows/sec
+
+Hist Gradient Boosting
+Largest Dataset: 4,368,000 rows
+Training Time: 29.4273 sec
+Peak Memory: 1620.84 MB
+Training Throughput: 148,433.60 rows/sec
+
+Huber Robust Linear
+Largest Dataset: 4,368,000 rows
+Training Time: 69.2409 sec
+Peak Memory: 1861.28 MB
+Training Throughput: 63,084.10 rows/sec
+
+Persistence 24h
+Largest Dataset: 4,368,000 rows
+Training Time: 0.0000 sec
+Peak Memory: 0.00 MB
+
+SGD Online Regressor
+Largest Dataset: 4,368,000 rows
+Training Time: 32.6874 sec
+Peak Memory: 1473.05 MB
+Training Throughput: 133,629.47 rows/sec

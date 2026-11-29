@@ -47,7 +47,7 @@ def save_plot(filename):
 # 1. Model Accuracy Comparison
 # --------------------------------------------------
 
-fig, axes = plt.subplots(1, 2, figsize=(13, 5))
+fig, axes = plt.subplots(1, 3, figsize=(13, 5))
 
 axes[0].bar(models["model_label"], models["MAE"])
 axes[0].set_title("Mean Absolute Error (MAE)")
@@ -59,13 +59,18 @@ axes[1].set_title("Root Mean Squared Error (RMSE)")
 axes[1].set_ylabel("RMSE (kW)")
 axes[1].tick_params(axis="x", rotation=35)
 
+axes[2].bar(models["model_label"], models["R2"])
+axes[2].set_title("R² Score")
+axes[2].set_ylabel("R²")
+axes[2].tick_params(axis="x", rotation=35)
+
 fig.suptitle("Forecasting Accuracy Comparison", fontsize=15)
 
 save_plot("01_model_accuracy.png")
 
 
 # --------------------------------------------------
-# 2. Model Training and Inference Time
+# 2. Model Training Time
 # --------------------------------------------------
 
 fig, ax = plt.subplots(figsize=(10, 6))
@@ -80,20 +85,14 @@ ax.bar(
     label="Training Time"
 )
 
-ax.bar(
-    [i + width / 2 for i in x],
-    models["infer_time_sec"],
-    width,
-    label="Inference Time"
-)
 
 ax.set_xticks(list(x))
 ax.set_xticklabels(models["model_label"], rotation=30, ha="right")
-ax.set_ylabel("Time (seconds)")
-ax.set_title("Model Training vs Inference Time")
+ax.set_ylabel("Training Time (seconds)")
+ax.set_title("Model Training Time")
 ax.legend()
 
-save_plot("02_training_inference_time.png")
+save_plot("02_training_time.png")
 
 
 # --------------------------------------------------
@@ -115,83 +114,84 @@ save_plot("03_model_memory.png")
 
 
 # --------------------------------------------------
-# 4. Model Inference Throughput
+# 4. Model Inference Time
 # --------------------------------------------------
 
 fig, ax = plt.subplots(figsize=(10, 6))
 
 ax.bar(
     models["model_label"],
-    models["infer_rows_per_sec"]
+    models["infer_time_sec"]
 )
 
-ax.set_title("Model Inference Throughput")
-ax.set_ylabel("Rows per second")
+ax.set_title("Model Inference Time")
+ax.set_ylabel("Inference Time (seconds)")
 ax.tick_params(axis="x", rotation=30)
 
-save_plot("04_inference_throughput.png")
+save_plot("04_model_inference_time.png")
 
 
 # --------------------------------------------------
-# 5. Scalability: Training Time and Memory
+# 5. Scalability: Memory Usage
 # --------------------------------------------------
 
-fig, axes = plt.subplots(1, 2, figsize=(13, 5))
+fig, ax = plt.subplots(figsize=(11, 6))
 
-axes[0].plot(
-    scalability["total_rows"],
-    scalability["train_time_sec"],
-    marker="o"
-)
+for model_name, group in scalability.groupby("model"):
+    group = group.sort_values("total_rows")
 
-axes[0].set_title("Training Time vs Dataset Size")
-axes[0].set_xlabel("Number of Rows")
-axes[0].set_ylabel("Training Time (seconds)")
-axes[0].grid(True)
+    ax.plot(
+        group["total_rows"],
+        group["peak_mem_mb"],
+        marker="o",
+        label=model_name.replace("_", " ")
+    )
 
-axes[1].plot(
-    scalability["total_rows"],
-    scalability["peak_mem_mb"],
-    marker="o"
-)
-
-axes[1].set_title("Memory Usage vs Dataset Size")
-axes[1].set_xlabel("Number of Rows")
-axes[1].set_ylabel("Peak Memory (MB)")
-axes[1].grid(True)
-
-fig.suptitle("Hist Gradient Boosting Scalability", fontsize=15)
-
-save_plot("05_scalability_time_memory.png")
-
-
-# --------------------------------------------------
-# 6. Scalability: Training Throughput
-# --------------------------------------------------
-
-fig, ax = plt.subplots(figsize=(9, 5))
-
-ax.plot(
-    scalability["data_fraction"] * 100,
-    scalability["train_throughput_rows_sec"],
-    marker="o"
-)
-
-ax.set_title("Training Throughput vs Dataset Size")
-ax.set_xlabel("Dataset Size (%)")
-ax.set_ylabel("Training Throughput (rows/sec)")
+ax.set_title("Memory Usage vs Dataset Size")
+ax.set_xlabel("Number of Rows")
+ax.set_ylabel("Peak Memory (MB)")
 ax.grid(True)
+ax.legend(title="Model")
 
-save_plot("06_scalability_throughput.png")
+save_plot("05_scalability_memory.png")
 
+# --------------------------------------------------
+# 6. Scalability: Training Time
+# --------------------------------------------------
+
+fig, ax = plt.subplots(figsize=(10, 6))
+
+for model_name, group in scalability.groupby("model"):
+
+    group = group.sort_values("data_fraction")
+
+    ax.plot(
+        group["data_fraction"] * 100,
+        group["train_time_sec"],
+        marker="o",
+        linewidth=2,
+        label=model_name.replace("_", " ")
+    )
+
+ax.set_title("Training Time vs Dataset Size")
+ax.set_xlabel("Dataset Size (%)")
+ax.set_ylabel("Training Time (seconds)")
+ax.legend(title="Models")
+ax.grid(True, alpha=0.3)
+
+save_plot("06_scalability_training_time.png")
 
 # --------------------------------------------------
 # 7. Generate Benchmark Summary
 # --------------------------------------------------
 
 best_mae = models.loc[models["MAE"].idxmin()]
+best_rmse = models.loc[models["RMSE"].idxmin()]
+best_r2 = models.loc[models["R2"].idxmax()]
+
 fastest_training = models.loc[models["train_time_sec"].idxmin()]
-fastest_inference = models.loc[models["infer_rows_per_sec"].idxmax()]
+fastest_inference = models.loc[models["infer_time_sec"].idxmin()]
+
 lowest_memory = models.loc[models["peak_train_mem_mb"].idxmin()]
 
 summary = []
@@ -200,28 +200,44 @@ summary.append("MODEL COMPARISON SUMMARY")
 summary.append("=" * 40)
 
 summary.append(f"Best MAE: {best_mae['model']} ({best_mae['MAE']:.4f})")
+summary.append(f"Best RMSE: {best_rmse['model']} ({best_rmse['RMSE']:.4f})")
+summary.append(f"Best R2: {best_r2['model']} ({best_r2['R2']:.4f})")
+
 summary.append(f"Fastest Training: {fastest_training['model']} ({fastest_training['train_time_sec']:.4f} sec)")
-summary.append(f"Fastest Inference: {fastest_inference['model']} ({fastest_inference['infer_rows_per_sec']:.2f} rows/sec)")
+summary.append(f"Fastest Inference: {fastest_inference['model']} ({fastest_inference['infer_time_sec']:.4f} sec)")
+
 summary.append(f"Lowest Memory: {lowest_memory['model']} ({lowest_memory['peak_train_mem_mb']:.2f} MB)")
 
 summary.append("")
 summary.append("SCALABILITY SUMMARY")
 summary.append("=" * 40)
 
-summary.append(f"Largest Dataset: {scalability['total_rows'].max():,} rows")
-summary.append(f"Final Training Time: {scalability.iloc[-1]['train_time_sec']:.4f} sec")
-summary.append(f"Final Peak Memory: {scalability.iloc[-1]['peak_mem_mb']:.2f} MB")
-summary.append(
-    f"Final Training Throughput: "
-    f"{scalability.iloc[-1]['train_throughput_rows_sec']:.2f} rows/sec"
-)
+for model_name, group in scalability.groupby("model"):
 
+    final = group.loc[group["total_rows"].idxmax()]
+
+    summary.append("")
+    summary.append(model_name.replace("_", " "))
+    summary.append(f"Largest Dataset: {final['total_rows']:,} rows")
+    summary.append(f"Training Time: {final['train_time_sec']:.4f} sec")
+    summary.append(f"Peak Memory: {final['peak_mem_mb']:.2f} MB")
+
+    if final["train_time_sec"] > 0:
+        throughput = final["total_rows"] / final["train_time_sec"]
+        summary.append(
+            f"Training Throughput: {throughput:,.2f} rows/sec"
+        )
 
 # Write summary to text file
 summary_text = "\n".join(summary)
 
-SUMMARY_FILE.write_text(summary_text, encoding="utf-8")
+try:
+    SUMMARY_FILE.write_text(summary_text, encoding="utf-8")
 
-print("Benchmark analysis completed.")
-print(f"Charts saved to: {OUTPUT_DIR}")
-print(f"Summary saved to: {SUMMARY_FILE}")
+    print("\nBenchmark analysis completed.")
+    print(f"Charts saved to: {OUTPUT_DIR.resolve()}")
+    print(f"Summary saved to: {SUMMARY_FILE.resolve()}")
+    print(f"Summary file exists: {SUMMARY_FILE.exists()}")
+
+except OSError as error:
+    print(f"Could not write summary file: {error}")

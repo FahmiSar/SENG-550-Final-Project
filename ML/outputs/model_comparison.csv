@@ -1,6 +1,6 @@
-model,MAE,RMSE,MAPE_pct,train_time_sec,infer_time_sec,infer_rows_per_sec,peak_train_mem_mb
-Random_Forest,0.0004,0.0008,4.3178,487.0537,1.2261,715235.7,4015.17
-Hist_Gradient_Boosting,0.0006,0.001,7.1481,15.6257,0.6225,1408723.3,1282.19
-MLP_Neural_Net,0.0006,0.001,6.2955,1148.4561,1.0278,853211.8,1378.7
-Ridge_Regression,0.0022,0.0032,29.5333,1.8191,0.1835,4779482.4,1137.41
-Naive_Persistence_24h,0.009,0.013,129.1349,0.0004,0.0001,13616879041.4,0.0
+model,MAE,RMSE,MAPE_pct,R2,train_time_sec,infer_time_sec,peak_train_mem_mb
+Hist_Gradient_Boosting,43.237,73.1779,5.7045,0.9924,27.9669,2.3353,1621.2
+SGD_Online_Regressor,76.516,128.3342,12.2835,0.9765,32.1409,0.1297,1473.05
+Huber_Robust_Linear,71.9485,129.604,9.5957,0.976,67.4337,0.1103,1861.3
+ElasticNet,85.71,140.3649,16.1424,0.9719,6.5481,0.1319,2106.24
+Persistence_24h,133.1268,244.9414,17.0655,0.9144,0.0,0.0001,0.0

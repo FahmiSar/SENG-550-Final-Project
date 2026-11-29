@@ -39,6 +39,14 @@ DB_CONFIG = {
     "port": int(os.getenv("PGPORT", 5432)),
 }
 
+'''
+    True - Use materialized view, which retrieves the result of the view
+    which had already been run and stored in the database
+    False - Uses the saved query for the view, the results of the view was not 
+    saved and PostgreSQL must redo the JOIN operations
+'''
+USE_MATERIALIZED_VIEW = True
+
 
 # --------------------------------------------------
 # PostgreSQL Data Loader
@@ -56,11 +64,18 @@ def data_loader_postgres(db_config=None):
     if db_config is None:
         db_config = DB_CONFIG
 
-    query = """
-        SELECT *
-        FROM mv_load_denorm
-        ORDER BY meter_id, timestamp;
-    """
+    if USE_MATERIALIZED_VIEW == True:
+        query = """
+            SELECT *
+            FROM mv_load_denorm
+            ORDER BY meter_id, timestamp;
+        """
+    else:
+        query = """
+            SELECT *
+            FROM v_load_denorm
+            ORDER BY meter_id, timestamp;
+        """
 
     conn = None
 
