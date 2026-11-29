@@ -85,6 +85,7 @@ class LoadForecastingSuite:
                 "R2": round(r2_score(y_test, y_hat), 4),
                 "train_time_sec": round(fit_duration, 4),
                 "infer_time_sec": round(pred_duration, 4),
+                "peak_train_mem_mb": round(peak_ram / (1024 * 1024), 2)
             })
 
         return pd.DataFrame(records).sort_values("RMSE").reset_index(drop=True)
@@ -122,6 +123,7 @@ class LoadForecastingSuite:
                     "total_rows": cutoff,
                     "train_time_sec": round(t_fit, 4),
                     "infer_time_sec": round(t_inf, 4),
+                    "peak_mem_mb": round(mem_peak / (1024 * 1024), 2),
                 })
 
         return pd.DataFrame(logs)
