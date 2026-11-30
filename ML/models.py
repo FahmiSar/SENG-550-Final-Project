@@ -1,7 +1,5 @@
 import time
 import tracemalloc
-import joblib
-import numpy as np
 import pandas as pd
 from sklearn.base import BaseEstimator, RegressorMixin
 from sklearn.ensemble import HistGradientBoostingRegressor
@@ -29,7 +27,15 @@ class LoadForecastingSuite:
         self.trained = {}
 
     def _init_models(self):
-        return {
+        """
+        Initialises 5 models: Persistence_24h, Huber_Robust_Linear, ElasticNet, SGD_Online_Regressor,
+        Hist_Gradient_Boosting. Appropriate scaling is applied where necessary.
+
+        Retrurns:
+            models (dict[str, PersistenceBaseline | Pipeline | HistGradientBoostingRegressor]):
+                dictionary of models, set up with their pipelines.
+        """
+        models = {
             "Persistence_24h": PersistenceBaseline(reference_col="load_lag_24"),
             "Huber_Robust_Linear": Pipeline([
                 ("scaler", RobustScaler()),
@@ -41,37 +47,63 @@ class LoadForecastingSuite:
             ]),
             "SGD_Online_Regressor": Pipeline([
                 ("scaler", StandardScaler()),
-                (
-                    "reg",
-                    SGDRegressor(max_iter=1000, tol=1e-3, random_state=self.seed),
-                ),
+                ("reg", SGDRegressor(max_iter=1000, tol=1e-3, random_state=self.seed)),
             ]),
             "Hist_Gradient_Boosting": HistGradientBoostingRegressor(
                 max_iter=300,
                 learning_rate=0.05,
                 max_leaf_nodes=63,
-                random_state=self.seed,
-            ),
+                random_state=self.seed
+            )
         }
 
-    @staticmethod
-    def _safe_smape(y_true, y_pred):
-        yt = np.asarray(y_true, dtype=float)
-        yp = np.asarray(y_pred, dtype=float)
-        return float(np.mean(2.0 * np.abs(yt - yp) / (np.abs(yt) + np.abs(yp) + 1e-8)) * 100.0)
+        return models
+
+    def memory_track(self, estimator, X, y):
+        """
+        Runs the actual benchmarking to measure time and memory use.
+
+        Args:
+            estimator (PersistenceBaseline | Pipeline | HistGradientBoostingRegressor): The model
+                being tested.
+            X (pd.DataFrame): Feature matrix
+            y (pd.DataFrame): Target vector
+        
+        Returns:
+            results (tuple(float, float)): Results of the benchmark test.
+        """
+        tracemalloc.start()
+        start = time.perf_counter()
+        estimator.fit(X, y)
+        run_time = time.perf_counter() - start
+        _, mem_peak = tracemalloc.get_traced_memory()
+        tracemalloc.stop()
+        
+        results = (mem_peak, run_time)
+        return results
+
 
     def run_benchmarks(self, X_train, y_train, X_test, y_test):
+        """
+        Runs benchmark tests, specifically model accuracy (MAE, RMSE, R2), latency tests (train time
+        and infer time), and memory use tests (peak train memory use in MB)
+
+        Args:
+            X_train (pd.DataFrame): Feature matrix for training
+            y_train (pd.DataFrame): Target vector for training
+            X_test (pd.DataFrame): Feature matrix for testing
+            y_test (pd.DataFrame): Target vector for testing
+        
+        Returns:
+            test_results (pd.DataFrame): Results of the model accuracy test, latency test, 
+                and memory use test.
+        """
         records = []
 
         for label, estimator in self.registry.items():
             print(f"Training {label}")
-            tracemalloc.start()
-            start_fit = time.perf_counter()
-            estimator.fit(X_train, y_train)
-            fit_duration = time.perf_counter() - start_fit
-            _, peak_ram = tracemalloc.get_traced_memory()
-            tracemalloc.stop()
 
+            peak_ram, fit_duration = self.memory_track(estimator, X_train, y_train)
             self.trained[label] = estimator
             start_pred = time.perf_counter()
             y_hat = estimator.predict(X_test)
@@ -81,16 +113,29 @@ class LoadForecastingSuite:
                 "model": label,
                 "MAE": round(mean_absolute_error(y_test, y_hat), 4),
                 "RMSE": round(root_mean_squared_error(y_test, y_hat), 4),
-                "MAPE_pct": round(self._safe_smape(y_test, y_hat), 4),
                 "R2": round(r2_score(y_test, y_hat), 4),
                 "train_time_sec": round(fit_duration, 4),
                 "infer_time_sec": round(pred_duration, 4),
                 "peak_train_mem_mb": round(peak_ram / (1024 * 1024), 2)
             })
 
-        return pd.DataFrame(records).sort_values("RMSE").reset_index(drop=True)
+        test_results = pd.DataFrame(records).sort_values("RMSE").reset_index(drop=True)
+        return test_results
 
-    def run_scaling_curve(self, X, y, model_names = None, ratios = (0.2, 0.4, 0.6, 0.8, 1.0),):
+    def run_scaling_curve(self, X, y, model_names = None, ratios = [0.2, 0.4, 0.6, 0.8, 1.0]):
+        """
+        Runs the memory use test, but for various dataset sizes.
+
+        Args:
+            X (pd.DataFrame): Feature matrix
+            y (pd.DataFrame): Target vector
+            model_names (list[str] | None): List of all the names of models. Defaults to None.
+            ratios (list(float)): List of percentages of dataset being used. Defaults to
+                [0.2, 0.4, 0.6, 0.8, 1.0]
+
+        Returns:
+            results (pd.DataFrame): Results of the tests run.
+        """
         targets = model_names or list(self.registry.keys())
         logs = []
 
@@ -100,33 +145,24 @@ class LoadForecastingSuite:
                 cutoff = int(len(X) * r)
                 X_slice, y_slice = X.iloc[:cutoff], y.iloc[:cutoff]
                 split = int(cutoff * 0.8)
+                X_train, X_test = X_slice.iloc[:split], X_slice.iloc[split:]
+                y_train, y_test = y_slice.iloc[:split], y_slice.iloc[split:]
 
-                X_tr, X_te = X_slice.iloc[:split], X_slice.iloc[split:]
-                y_tr, y_te = y_slice.iloc[:split], y_slice.iloc[split:]
-
-                est = self._init_models()[name]
-
-                tracemalloc.start()
-                t0 = time.perf_counter()
-                est.fit(X_tr, y_tr)
-                t_fit = time.perf_counter() - t0
-                _, mem_peak = tracemalloc.get_traced_memory()
-                tracemalloc.stop()
+                estimator = self._init_models()[name]
+                mem_peak, fit_duration = self.memory_track(estimator, X_train, y_train)
 
                 t1 = time.perf_counter()
-                _ = est.predict(X_te)
+                _ = estimator.predict(X_test)
                 t_inf = time.perf_counter() - t1
 
                 logs.append({
                     "model": name,
                     "data_fraction": r,
                     "total_rows": cutoff,
-                    "train_time_sec": round(t_fit, 4),
+                    "train_time_sec": round(fit_duration, 4),
                     "infer_time_sec": round(t_inf, 4),
                     "peak_mem_mb": round(mem_peak / (1024 * 1024), 2),
                 })
 
-        return pd.DataFrame(logs)
-
-    def save_model(self, model_name, filepath):
-        joblib.dump(self.trained[model_name], filepath)
+        results = pd.DataFrame(logs)
+        return results

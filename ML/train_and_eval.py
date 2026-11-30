@@ -4,102 +4,81 @@ import pandas as pd
 from data_loader import data_loader_postgres
 from models import LoadForecastingSuite
 
-def detect_columns(df):
-    time_col = "timestamp" if "timestamp" in df.columns else "date"
-    if "load_kw" in df.columns:
-        target_col = "load_kw"
-    else:
-        candidates = [c for c in df.columns if c != "load_share" and any(k in c for k in ("load", "consumption", "demand", "kw", "mw"))]
-        target_col = candidates[0]
-    return time_col, target_col
+def engineer_features(df):
+    """
+    Processes input data frame to include additional features that improve model performance. 
+    
+    Args:
+        df (pd.DataFrame): Raw data presented as a pandas data frame.
 
-def engineer_features(df, time_col, target_col):
-    data = df.copy()
-    data[time_col] = pd.to_datetime(data[time_col])
+    Returns:
+        tuple[pd.DataFrame, pd.Series, pd.Series]: Processed data frame with added features.
+    
+    """
+    df["timestamp"] = pd.to_datetime(df["timestamp"])
 
-    has_meters = "meter_id" in data.columns
-    sort_cols = ["meter_id", time_col] if has_meters else [time_col]
-    data = data.sort_values(sort_cols).reset_index(drop=True)
+    sort_cols = ["meter_id", "timestamp"]
+    df = df.sort_values(sort_cols).reset_index(drop=True)
 
-    hour = data[time_col].dt.hour
-    dow = data[time_col].dt.dayofweek
-    month = data[time_col].dt.month
+    hour = df["timestamp"].dt.hour
+    dow = df["timestamp"].dt.dayofweek
+    month = df["timestamp"].dt.month
 
-    data["hour_sin"] = np.sin(2 * np.pi * hour / 24.0)
-    data["hour_cos"] = np.cos(2 * np.pi * hour / 24.0)
-    data["dow_sin"] = np.sin(2 * np.pi * dow / 7.0)
-    data["dow_cos"] = np.cos(2 * np.pi * dow / 7.0)
-    data["month_sin"] = np.sin(2 * np.pi * month / 12.0)
-    data["month_cos"] = np.cos(2 * np.pi * month / 12.0)
-    data["is_weekend"] = (dow >= 5).astype(int)
+    df["hour_sin"] = np.sin(2 * np.pi * hour / 24.0)
+    df["hour_cos"] = np.cos(2 * np.pi * hour / 24.0)
+    df["dow_sin"] = np.sin(2 * np.pi * dow / 7.0)
+    df["dow_cos"] = np.cos(2 * np.pi * dow / 7.0)
+    df["month_sin"] = np.sin(2 * np.pi * month / 12.0)
+    df["month_cos"] = np.cos(2 * np.pi * month / 12.0)
+    df["is_weekend"] = (dow >= 5).astype(int)
 
-    if has_meters:
-        grouped_target = data.groupby("meter_id")[target_col]
-        data["load_lag_1"] = grouped_target.shift(1)
-        data["load_lag_24"] = grouped_target.shift(24)
-        data["load_lag_168"] = grouped_target.shift(168)
+    grouped_target = df.groupby("meter_id")["load_kw"]
+    df["load_lag_1"] = grouped_target.shift(1)
+    df["load_lag_24"] = grouped_target.shift(24)
+    df["load_lag_168"] = grouped_target.shift(168)
 
-        data["load_roll_mean_24"] = (
-            grouped_target.rolling(window=24)
-            .mean()
-            .groupby(level=0)
-            .shift(1)
-            .reset_index(level=0, drop=True)
-        )
-        data["load_roll_std_24"] = (
-            grouped_target.rolling(window=24)
-            .std()
-            .groupby(level=0)
-            .shift(1)
-            .reset_index(level=0, drop=True)
-        )
-    else:
-        data["load_lag_1"] = data[target_col].shift(1)
-        data["load_lag_24"] = data[target_col].shift(24)
-        data["load_lag_168"] = data[target_col].shift(168)
+    df["load_roll_mean_24"] = (
+        grouped_target.rolling(window=24)
+        .mean()
+        .groupby(level=0)
+        .shift(1)
+        .reset_index(level=0, drop=True)
+    )
+    df["load_roll_std_24"] = (
+        grouped_target.rolling(window=24)
+        .std()
+        .groupby(level=0)
+        .shift(1)
+        .reset_index(level=0, drop=True)
+    )
 
-        shifted = data[target_col].shift(1)
-        data["load_roll_mean_24"] = shifted.rolling(window=24).mean()
-        data["load_roll_std_24"] = shifted.rolling(window=24).std()
+    temp_cols = [c for c in df.columns if "temp" in c]
+    t_col = temp_cols[0]
+    df["heating_degree_hours"] = np.maximum(0.0, 18.0 - df[t_col])
+    df["cooling_degree_hours"] = np.maximum(0.0, df[t_col] - 22.0)
 
-    temp_cols = [c for c in data.columns if "temp" in c]
-    if temp_cols:
-        t_col = temp_cols[0]
-        data["heating_degree_hours"] = np.maximum(0.0, 18.0 - data[t_col])
-        data["cooling_degree_hours"] = np.maximum(0.0, data[t_col] - 22.0)
+    cat_cols = df.select_dtypes(include=["object", "category"]).columns.tolist()
+    cat_cols = [c for c in cat_cols if c != "meter_id"]
+    df = pd.get_dummies(df, columns=cat_cols, drop_first=True, dtype=int) 
 
-    cat_cols = data.select_dtypes(include=["object", "category"]).columns.tolist()
-    cat_cols = [c for c in cat_cols if c not in {time_col, "date", "meter_id"}]
-    if cat_cols:
-        data = pd.get_dummies(data, columns=cat_cols, drop_first=True, dtype=int) 
+    df = df.dropna().reset_index(drop=True)
+    df = df.sort_values("timestamp").reset_index(drop=True)
 
-    data = data.dropna().reset_index(drop=True)
-    data = data.sort_values(time_col).reset_index(drop=True)
+    exclude_cols = ["timestamp", "date", "meter_id", "load_kw"]
+    feature_cols = [c for c in df.select_dtypes(include=[np.number]).columns if c not in exclude_cols]
 
-    exclude_cols = {time_col, "date", "meter_id", target_col}
-    other_load_cols = [c for c in data.columns if c not in exclude_cols
-        and c != "load_share"
-        and not c.startswith("load_")
-        and any(k in c for k in ("load", "consumption", "demand", "kw", "mw"))
-    ]
-    exclude_cols.update(other_load_cols)
-    feature_cols = [c for c in data.select_dtypes(include=[np.number]).columns if c not in exclude_cols]
-
-    return data[feature_cols], data[target_col], data[time_col]
+    return df[feature_cols], df["load_kw"], df["timestamp"]
 
 
 if __name__ == "__main__":
     df = data_loader_postgres()
-    time_col, target_col = detect_columns(df)
-    X, y, timestamps = engineer_features(
-        df, time_col=time_col, target_col=target_col
-    )
+    X, y, timestamps = engineer_features(df)
 
     split_idx = int(len(X) * 0.8)
     X_train, X_test = X.iloc[:split_idx], X.iloc[split_idx:]
     y_train, y_test = y.iloc[:split_idx], y.iloc[split_idx:]
 
-    suite = LoadForecastingSuite(seed=42)
+    suite = LoadForecastingSuite()
     print("\nModel Accuracy and Latency Test")
     results_df = suite.run_benchmarks(X_train, y_train, X_test, y_test)
     print(results_df.to_string(index=False))
