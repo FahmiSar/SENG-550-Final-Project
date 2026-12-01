@@ -24,7 +24,6 @@ def build_sample_batch():
         "meter_id": meter["meter_id"],
         "timestamp": clean_df["timestamp"].values,
         "date": clean_df["date"].values,
-        "hour": clean_df["hour"].values,
         "load_kw": np.round(meter_load, 4),
     })
 
@@ -34,18 +33,17 @@ def reset_bench_table(conn):
         cur.execute(f"""
             DROP TABLE IF EXISTS {BENCH_TABLE};
             CREATE TABLE {BENCH_TABLE} (
-                meter_id VARCHAR(16) NOT NULL,
+                meter_id TEXT NOT NULL,
                 timestamp TIMESTAMP NOT NULL,
                 date DATE NOT NULL,
-                hour SMALLINT NOT NULL,
-                load_kw DOUBLE PRECISION NOT NULL
+                load_kw REAL NOT NULL
             );
         """)
     conn.commit()
 
 
 def bench_row_by_row_insert(conn, rows):
-    sql = f"INSERT INTO {BENCH_TABLE} (meter_id, timestamp, date, hour, load_kw) VALUES (%s, %s, %s, %s, %s)"
+    sql = f"INSERT INTO {BENCH_TABLE} (meter_id, timestamp, date, load_kw) VALUES (%s, %s, %s, %s)"
     t0 = time.perf_counter()
     with conn.cursor() as cur:
         for r in rows:
@@ -55,13 +53,12 @@ def bench_row_by_row_insert(conn, rows):
 
 
 def bench_batch_insert(conn, rows, page_size=1000):
-    sql = f"INSERT INTO {BENCH_TABLE} (meter_id, timestamp, date, hour, load_kw) VALUES %s"
+    sql = f"INSERT INTO {BENCH_TABLE} (meter_id, timestamp, date, load_kw) VALUES %s"
     t0 = time.perf_counter()
     with conn.cursor() as cur:
         execute_values(cur, sql, rows, page_size=page_size)
     conn.commit()
     return time.perf_counter() - t0
-
 
 def bench_copy(conn, df: pd.DataFrame):
     t0 = time.perf_counter()
@@ -72,7 +69,6 @@ def bench_copy(conn, df: pd.DataFrame):
         cur.copy_expert(f"COPY {BENCH_TABLE} FROM STDIN WITH (FORMAT CSV)", buf)
     conn.commit()
     return time.perf_counter() - t0
-
 
 def main():
     sample_df = build_sample_batch()
