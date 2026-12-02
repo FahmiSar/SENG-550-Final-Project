@@ -1,5 +1,7 @@
 # SENG-550-Final-Project
 
+Dataset used: https://www.kaggle.com/datasets/emperorgraphics/hourly-load-consumption-data
+
 ## Contribution Statement:
 ### Navjot Saroa (AI declaration is included in the statement)
 I worked on 2 files of this project. ML/models.py, ML/train_and_eval.py. The former was a file that just set up  the models and the tests pertaining to them all. All this was put under one class, LoadForecastingSuite. <br>
