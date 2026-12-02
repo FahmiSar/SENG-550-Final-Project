@@ -2,6 +2,23 @@
 
 Dataset used: https://www.kaggle.com/datasets/emperorgraphics/hourly-load-consumption-data
 
+## Instructions
+1. Put the CSV for the smart grid in the ML folder
+2. The following are .env variables used with their defaults listed 
+  - PGDATABASE (default: smart_grid_db)
+  - PGUSER (default: postgres)
+  - PGPASSWORD (default: N/A)
+  - PGHOST (default: localhost)
+  - PGPORT (default: 5432)
+3. Create and activate a PostgreSQL database with the defaults listed above or create a .env with the specified variable names 
+4. Run ETL.py (located in the ETL folder)
+  - Goes through the smart grid CSV and puts the data into the PostgreSQL database
+  - Generates two CSVs containing metrics in ETL/outputs/
+5. Run train_and_eval.py (located in the ML folder)
+  - Runs the models and outputs two CSVs containing metrics in ML/outputs/
+6. Run analysis.py (located in ML folder)
+  - Generates graphs and a summary in ML/benchmark_plots
+
 ## Contribution Statement:
 ### Navjot Saroa (AI declaration is included in the statement)
 I worked on 2 files of this project. ML/models.py, ML/train_and_eval.py. The former was a file that just set up  the models and the tests pertaining to them all. All this was put under one class, LoadForecastingSuite. <br>
